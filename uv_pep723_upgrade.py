@@ -25,7 +25,8 @@ Exit codes:
 
     0  No changes
     1  Files were modified (pre-commit will ask you to review/stage them)
-    2  Usage/configuration error
+    2  Usage/configuration error, invalid metadata, or a failed ``uv`` call
+       (all files are still processed; failures take precedence over changes)
 
 Requires:
 
@@ -33,7 +34,7 @@ Requires:
     - uv
 """
 
-# ///
+# /// script
 # requires-python = ">=3.11"
 # dependencies = [
 #     "packaging",
@@ -112,11 +113,16 @@ def python_files(root: Path) -> list[Path]:
     ]
 
 
-def bump_file(path: Path) -> bool:
-    """Upgrade one file. Return True if modified."""
+UNCHANGED = "unchanged"
+CHANGED = "changed"
+FAILED = "failed"
+
+
+def bump_file(path: Path) -> str:
+    """Upgrade one file. Return ``UNCHANGED``, ``CHANGED`` or ``FAILED``."""
 
     if not path.is_file():
-        return False
+        return UNCHANGED
 
     before = path.read_text(encoding="utf-8")
 
@@ -124,15 +130,19 @@ def bump_file(path: Path) -> bool:
         block = find_pep723_block(before)
     except ValueError as exc:
         print(f"{path}: {exc}", file=sys.stderr)
-        return False
+        return FAILED
 
     if block is None:
-        return False
+        return UNCHANGED
 
-    packages = dependency_names(block)
+    try:
+        packages = dependency_names(block)
+    except tomllib.TOMLDecodeError as exc:
+        print(f"{path}: invalid PEP 723 metadata: {exc}", file=sys.stderr)
+        return FAILED
 
     if not packages:
-        return False
+        return UNCHANGED
 
     if shutil.which("uv") is None:
         print(
@@ -160,17 +170,16 @@ def bump_file(path: Path) -> bool:
             f"{path}: uv failed:\n{result.stderr.strip()}",
             file=sys.stderr,
         )
-        return False
+        return FAILED
 
-    changed = path.read_text(encoding="utf-8") != before
+    if path.read_text(encoding="utf-8") == before:
+        return UNCHANGED
 
-    if changed:
-        print(f"✓ upgraded {path}")
-
-    return changed
+    print(f"✓ upgraded {path}")
+    return CHANGED
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Upgrade dependencies in PEP 723 Python scripts."
     )
@@ -188,7 +197,7 @@ def main() -> int:
         help="scan the repository recursively",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.all and args.files:
         parser.error("--all cannot be combined with files")
@@ -201,12 +210,13 @@ def main() -> int:
     if not files:
         parser.error("provide files or use --all")
 
-    changed = any(
-        bump_file(path)
-        for path in files
-    )
+    # Process every file (no short-circuiting), then report.
+    results = [bump_file(path) for path in files]
 
-    return 1 if changed else 0
+    if FAILED in results:
+        return 2
+
+    return 1 if CHANGED in results else 0
 
 
 if __name__ == "__main__":
