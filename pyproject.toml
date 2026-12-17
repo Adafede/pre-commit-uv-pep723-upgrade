@@ -8,3 +8,11 @@ dependencies = [
 
 [project.scripts]
 uv-pep723-upgrade = "uv_pep723_upgrade:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

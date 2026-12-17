@@ -5,7 +5,7 @@ A pre-commit hook that updates dependencies in [PEP 723](https://peps.python.org
 It finds `# /// script` metadata blocks and delegates dependency updates to:
 
 ```bash
-uv add --script
+uv add --script <file> --upgrade <packages...>
 ```
 
 The hook does not modify TOML directly.
@@ -21,8 +21,8 @@ Add to `.pre-commit-config.toml`:
 
 ```toml
 [[repos]]
-repo = "https://github.com/<owner>/pre-commit-uv-pep723-upgrade"
-rev = "v1.0.0"
+repo = "https://github.com/Adafede/pre-commit-uv-pep723-upgrade"
+rev = "<commit SHA or tag>"  # no release has been tagged yet (pyproject version: 0.0.1)
 
 [[repos.hooks]]
 id = "uv-pep723-upgrade"
@@ -31,16 +31,24 @@ stages = ["manual"]
 
 ## Usage
 
-Update all Python scripts in a repository:
+Update all tracked Python scripts in a repository (pre-commit passes every
+matching file to the hook):
 
 ```bash
-pre-commit run uv-pep723-upgrade --all-files --hook-stage manual -- --all
+pre-commit run uv-pep723-upgrade --all-files --hook-stage manual
 ```
 
 Or run on selected files:
 
 ```bash
-pre-commit run uv-pep723-upgrade --files script.py
+pre-commit run uv-pep723-upgrade --hook-stage manual --files script.py
+```
+
+The command-line tool can also scan a directory tree itself (this cannot be
+combined with file arguments, so it is not used by the hook):
+
+```bash
+uv-pep723-upgrade --all
 ```
 
 ## Behavior
@@ -48,7 +56,7 @@ pre-commit run uv-pep723-upgrade --files script.py
 For each script containing:
 
 ```python
-# ///
+# /// script
 # dependencies = [
 #     "requests",
 # ]
@@ -58,7 +66,12 @@ For each script containing:
 the hook runs:
 
 ```bash
-uv add --script script.py requests
+uv add --script --upgrade script.py requests
 ```
 
-Only files with PEP 723 metadata are modified.
+Only files with a `# /// script` metadata block are modified; blocks of other
+types (or a bare `# ///`) are ignored.
+
+Exit codes: `0` nothing changed, `1` at least one file was upgraded, `2` a
+usage error, invalid metadata (e.g. more than one `script` block) or a failed
+`uv` call. Every file is processed even if an earlier one changed or failed.
